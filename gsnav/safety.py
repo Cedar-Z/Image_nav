@@ -27,6 +27,10 @@ class ActionShield:
         return bool((self.map.floor[tuple(cells.T)]&~self.map.obstacles[tuple(cells.T)]).all())
 
     def feasible(self,xyyaw,velocities,measured_velocity=None,*,footprint=None,applied_command=None):
+        return self.rollout(xyyaw,velocities,measured_velocity,footprint=footprint,applied_command=applied_command)[0]
+
+    def rollout(self,xyyaw,velocities,measured_velocity=None,*,footprint=None,applied_command=None):
+        """Return clearance and the terminal pose after the hold and brake horizon."""
         target=np.asarray(velocities,float);n=len(target)
         states=np.broadcast_to(np.asarray(xyyaw,float),(n,3)).copy()
         measured=np.asarray(np.zeros(2) if measured_velocity is None else measured_velocity,dtype=float)
@@ -71,7 +75,7 @@ class ActionShield:
             valid=np.zeros(inside.shape,bool);ids=cells[inside]
             valid[inside]=self.map.floor[tuple(ids.T)]&~self.map.obstacles[tuple(ids.T)]
             safe&=valid.all(-1)
-        return safe
+        return safe,states
 
     def select(self,xyyaw,velocities,probabilities,measured_velocity=None,*,quantile=None,applied_command=None,
                forward_blocked=False):

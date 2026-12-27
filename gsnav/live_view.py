@@ -14,7 +14,7 @@ from .scene_view import SceneView
 class Application:
     def __init__(self, root, session):
         self.root, self.session = root, session
-        root.title("Go2 图像目标导航 · MuJoCo 实时仿真")
+        root.title(getattr(session, "window_title", "Go2 图像目标导航 · MuJoCo 实时仿真"))
         self.scene_view = SceneView(session)
         self.show_ceiling = tk.BooleanVar(value=False)
         self.worker = ThreadPoolExecutor(max_workers=1)
@@ -189,12 +189,20 @@ class Application:
                       braking="到达目标附近，停车中", reached="到达目标附近并停车", failed="任务中止")
         estimated, actual = s.goal_distances
         status = labels[s.status]
-        if s.status == "reached" and actual > s.navigator.stopping_radius:
+        if s.status == "reached" and actual is not None and actual > s.navigator.stopping_radius:
             status = "定位认为已到达，实际位置偏离目标"
         issue = s.reason or s.visual_issue
         self.status.set(status + (f" · {issue}" if issue else ""))
         vx, wz = s.command
-        distances = "" if estimated is None else f"\n目标剩余　估计 {estimated:.2f} m / 实际 {actual:.2f} m"
+        distances = ""
+        if estimated is not None:
+            if getattr(s, "photo_stop_mode", None):
+                plan = np.linalg.norm(s.navigator.tracker.x[:2]-s.navigator.goal.navigation_position_xy)
+                distances = f"\n估计距离　规划点 {plan:.2f} m / 拍照点 {estimated:.2f} m"
+                if actual is not None:
+                    distances += f"\n实际距拍照点 {actual:.2f} m"
+            else:
+                distances = f"\n目标剩余　估计 {estimated:.2f} m / 实际 {actual:.2f} m"
         counts = s.visual_counts
         visual = f"\n视觉定位　接受 {counts['accepted']} / 未匹配 {counts['no_match']} / 拒绝 {counts['rejected']}"
         self.metrics.set(

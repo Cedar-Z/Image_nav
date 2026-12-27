@@ -26,11 +26,30 @@ DATA_FORMAT = 'go2-gsnav-episodes-v2'
 COLLECTOR_SHA=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
-def collect(config, output, *, episodes, seed, split='train'):
+def validate_tasks(tasks, seed, episodes):
+    """Reject incomplete or edited task lists before recording any frames."""
+    if len(tasks) != episodes or episodes < 1:
+        raise ValueError('task count does not match the requested episode count')
+    seen = set()
+    for task in tasks:
+        poses = np.asarray([task['start'], task['goal']], dtype=float)
+        expected = hashlib.sha256(json.dumps([seed, task['start'], task['goal']]).encode()).hexdigest()[:16]
+        if (poses.shape != (2, 3) or not np.isfinite(poses).all() or task['seed'] != seed
+                or task['id'] != expected or expected in seen):
+            raise ValueError(f'invalid or duplicate saved task: {task.get("id")}')
+        seen.add(expected)
+
+
+def collect(config, output, *, episodes, seed, split='train', tasks=None):
     output = Path(output)
     if (output/'manifest.json').exists(): raise ValueError('collection already exists; select a new output')
     output.mkdir(parents=True, exist_ok=True)
-    scene = Scene(config); tasks = scene.tasks(seed, episodes)
+    scene = Scene(config)
+    saved = tasks is not None
+    if saved:
+        validate_tasks(tasks, seed, episodes)
+    else:
+        tasks = scene.tasks(seed, episodes)
     expert = MPCExpert(scene.map, config['robot'], config['gsnav']['expert'])
     guide = VisualGuide(scene.map, config)
     plant=Go2Plant(scene.map,tasks[0]['start'])
@@ -38,6 +57,9 @@ def collect(config, output, *, episodes, seed, split='train'):
     stopping_radius = config['local_policy'].get('stopping_radius_m',config['robot']['goal_radius_m'])
     identity=dict(seed=seed,episodes=episodes,split=split,source_sha256=scene.manifest['source_sha256'],
         camera=config['camera'],robot=config['robot'],options=config['gsnav'],collector_sha256=COLLECTOR_SHA)
+    if saved:
+        identity['tasks_sha256'] = hashlib.sha256(json.dumps(tasks, sort_keys=True).encode()).hexdigest()
+        identity['rates'] = config['rates']
     identity_file=output/'collection.json'
     if identity_file.exists():
         if json.loads(identity_file.read_text())!=identity:raise ValueError('partial collection configuration/source changed; choose a new output')
@@ -46,6 +68,8 @@ def collect(config, output, *, episodes, seed, split='train'):
         identity_file.write_text(json.dumps(identity,indent=2))
     started = time.perf_counter()
     reports=json.loads((output/'progress.json').read_text()) if (output/'progress.json').exists() else []
+    if saved and [report['task'] for report in reports] != tasks[:len(reports)]:
+        raise ValueError('partial collection does not match the saved tasks')
     total=sum(entry['frames'] for entry in reports)
     for episode in range(len(reports),len(tasks)):
         task=tasks[episode]
